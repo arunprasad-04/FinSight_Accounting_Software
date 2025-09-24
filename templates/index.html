@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>FinSight AI - Prototype</title>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/milligram/1.4.1/milligram.css">
+    <style>
+        /* Final CSS */
+        body { font-family: 'Arial', sans-serif; background-color: #f8f8f8; color: #333; }
+        .container { max-width: 960px; margin-top: 50px; }
+        h1 { color: #007bff; text-align: center; margin-bottom: 40px; }
+        .card { background-color: #fff; padding: 30px; border-radius: 8px; box-shadow: 0 4px 15px rgba(0,0,0,0.1); margin-bottom: 30px; }
+        .button-small { font-size: 0.8em; height: 2.8rem; line-height: 2.8rem; padding: 0 1.5rem; }
+        .button-danger { background-color: #d9534f; }
+        .notification { position: fixed; top: 20px; right: 20px; padding: 15px 20px; border-radius: 5px; color: white; font-size: 1.1em; z-index: 1000; opacity: 0; transition: opacity 0.5s; }
+        .notification.show { opacity: 1; }
+        .notification.success { background-color: #28a745; }
+        .notification.error { background-color: #dc3545; }
+        .tab-nav button { flex: 1; }
+        .summary-box { background-color: #f0f0f0; border-radius: 5px; padding: 1px 15px 15px 15px; margin-top: 20px; }
+        .modal { display: none; position: fixed; z-index: 1; left: 0; top: 0; width: 100%; height: 100%; overflow: auto; background-color: rgba(0,0,0,0.4); }
+        .modal-content { background-color: #fefefe; margin: 15% auto; padding: 20px; border: 1px solid #888; width: 80%; max-width: 500px; border-radius: 8px; }
+        .close-button { color: #aaa; float: right; font-size: 28px; font-weight: bold; cursor: pointer; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>FinSight AI - Prototype</h1>
+        <div id="notification-area" class="notification"></div>
+
+        <!-- UI Structure: Upload -> Transactions -> Reports -> Dashboard -->
+        <div class="tab-nav">
+            <button class="button" onclick="openTab(event, 'uploadTab')" id="defaultOpen">Upload Receipt</button>
+            <button class="button" onclick="openTab(event, 'transactionsTab')">Transactions</button>
+            <button class="button" onclick="openTab(event, 'reportsTab')">Reports</button>
+            <button class="button" onclick="openTab(event, 'dashboardTab')">Dashboard (AI Q&A)</button>
+        </div>
+
+        <div id="uploadTab" class="tab-content card">
+            <h2>Upload New Receipt</h2>
+            <input type="file" id="receiptFile" accept="image/*">
+            <button onclick="uploadFile()">Process Receipt</button>
+            <div id="loading" style="display: none;">Processing...</div>
+        </div>
+
+        <div id="transactionsTab" class="tab-content card">
+            <h2>All Transactions</h2>
+            <a href="/export/csv" class="button">Export to CSV</a>
+            <table id="currentTransactionsTable" style="margin-top: 20px;">
+                <thead>
+                    <tr><th>ID</th><th>Category</th><th>Amount</th><th>Date</th><th>Actions</th></tr>
+                </thead>
+                <tbody><!-- Data will be loaded here by JavaScript --></tbody>
+            </table>
+        </div>
+
+        <div id="reportsTab" class="tab-content card">
+            <h2>Spending Summary</h2>
+            <div id="categoryReport" class="summary-box">
+                <p>Loading summary...</p>
+            </div>
+        </div>
+
+        <div id="dashboardTab" class="tab-content card">
+            <h2>Ask FinSight AI</h2>
+            <p>You can now ask complex questions! Try: <em>"What was my most expensive transaction?"</em> or <em>"Summarize my spending."</em></p>
+            <input type="text" id="queryInput" placeholder="Ask a question about your transactions...">
+            <button onclick="submitQuery()">Ask</button>
+            <div id="queryAnswer" class="summary-box">
+                <p>Your answer will appear here.</p>
+            </div>
+        </div>
+    </div>
+    
+    <!-- Edit Transaction Modal -->
+    <div id="editModal" class="modal">
+        <div class="modal-content">
+            <span class="close-button" onclick="closeModal()">&times;</span>
+            <h2>Edit Transaction</h2>
+            <input type="hidden" id="edit-id">
+            <label for="edit-category">Category</label>
+            <input type="text" id="edit-category" style="width: 100%;">
+            <label for="edit-amount">Amount</label>
+            <input type="text" id="edit-amount" style="width: 100%;">
+            <button onclick="submitUpdate()">Save Changes</button>
+        </div>
+    </div>
+
+    <script>
+        // --- Notification System ---
+        const notificationArea = document.getElementById('notification-area');
+        function showNotification(message, type = 'success') {
+            notificationArea.textContent = message;
+            notificationArea.className = `notification show ${type}`;
+            setTimeout(() => { notificationArea.className = 'notification'; }, 3000);
+        }
+
+        // --- AI Q&A Function ---
+        async function submitQuery() {
+            const input = document.getElementById('queryInput');
+            const question = input.value;
+            if (!question) return;
+            document.querySelector('#queryAnswer p').textContent = 'Thinking...';
+            const response = await fetch('/query', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question }) });
+            const data = await response.json();
+            document.querySelector('#queryAnswer p').textContent = data.answer;
+        }
+
+        // --- CORE DATA FETCHING AND RENDERING ---
+        async function fetchAndRenderAllData() {
+            try {
+                const response = await fetch('/transactions');
+                const transactions = await response.json();
+                renderTransactions(transactions);
+                renderReports(transactions);
+            } catch (error) {
+                console.error('Error fetching data:', error);
+                showNotification('Could not load data from server.', 'error');
+            }
+        }
+
+        function renderTransactions(transactions) {
+            const tableBody = document.querySelector('#currentTransactionsTable tbody');
+            tableBody.innerHTML = '';
+            if (transactions.length === 0) {
+                tableBody.innerHTML = '<tr><td colspan="5" style="text-align: center;">No transactions yet. Start by uploading a receipt!</td></tr>';
+                return;
+            }
+            transactions.forEach(tx => {
+                const row = tableBody.insertRow();
+                row.innerHTML = `
+                    <td>${tx.id}</td>
+                    <td>${tx.category}</td>
+                    <td>${tx.amount}</td>
+                    <td>${tx.date}</td>
+                    <td>
+                        <button class="button-small" onclick="openEditModal(${tx.id}, '${tx.category}', '${tx.amount}')">Edit</button>
+                        <button class="button-small button-danger" onclick="deleteTransaction(${tx.id})">Delete</button>
+                    </td>`;
+            });
+        }
+
+        function renderReports(transactions) {
+            const categoryReportDiv = document.getElementById('categoryReport');
+            if (transactions.length === 0) {
+                categoryReportDiv.innerHTML = '<p>No spending data to report yet.</p>';
+                return;
+            }
+            const categorySums = {};
+            transactions.forEach(tx => {
+                const cat = tx.category || 'Uncategorized';
+                const amt = parseFloat(tx.amount);
+                if (!isNaN(amt)) { categorySums[cat] = (categorySums[cat] || 0) + amt; }
+            });
+            let reportHTML = '<ul>';
+            for (const cat in categorySums) {
+                reportHTML += `<li>${cat}: $${categorySums[cat].toFixed(2)}</li>`;
+            }
+            reportHTML += '</ul>';
+            categoryReportDiv.innerHTML = reportHTML;
+        }
+
+        // --- USER ACTION FUNCTIONS ---
+        async function uploadFile() {
+            const fileInput = document.getElementById('receiptFile');
+            const file = fileInput.files[0];
+            if (!file) { showNotification('Please select a file!', 'error'); return; }
+            document.getElementById('loading').style.display = 'block';
+            const formData = new FormData();
+            formData.append('file', file);
+            const response = await fetch('/upload', { method: 'POST', body: formData });
+            const data = await response.json();
+            document.getElementById('loading').style.display = 'none';
+            showNotification(data.message, data.success ? 'success' : 'error');
+            if (data.success) {
+                fetchAndRenderAllData();
+                document.querySelector('button[onclick*="transactionsTab"]').click();
+            }
+        }
+
+        async function deleteTransaction(id) {
+            if (!confirm('Are you sure you want to delete this transaction?')) return;
+            const response = await fetch(`/delete/${id}`, { method: 'DELETE' });
+            const data = await response.json();
+            showNotification(data.message, data.success ? 'success' : 'error');
+            if (data.success) fetchAndRenderAllData();
+        }
+        
+        // --- Edit Modal Functions ---
+        const modal = document.getElementById('editModal');
+        function openEditModal(id, category, amount) {
+            document.getElementById('edit-id').value = id;
+            document.getElementById('edit-category').value = category;
+            document.getElementById('edit-amount').value = amount;
+            modal.style.display = 'block';
+        }
+        function closeModal() { modal.style.display = 'none'; }
+        async function submitUpdate() {
+            const id = document.getElementById('edit-id').value;
+            const category = document.getElementById('edit-category').value;
+            const amount = document.getElementById('edit-amount').value;
+            const response = await fetch(`/update/${id}`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ category, amount })
+            });
+            const data = await response.json();
+            showNotification(data.message, data.success ? 'success' : 'error');
+            if (data.success) {
+                closeModal();
+                fetchAndRenderAllData();
+            }
+        }
+        window.onclick = function(event) { if (event.target == modal) { closeModal(); } }
+        
+        // --- SETUP AND TAB LOGIC ---
+        function openTab(evt, tabName) {
+            var i, tabcontent, tablinks;
+            tabcontent = document.getElementsByClassName("tab-content");
+            for (i = 0; i < tabcontent.length; i++) { tabcontent[i].style.display = "none"; }
+            tablinks = document.querySelectorAll(".tab-nav button");
+            for (i = 0; i < tablinks.length; i++) { tablinks[i].className = tablinks[i].className.replace(" active", ""); }
+            document.getElementById(tabName).style.display = "block";
+            evt.currentTarget.className += " active";
+        }
+
+        document.addEventListener("DOMContentLoaded", function() {
+            document.getElementById("defaultOpen").click();
+            fetchAndRenderAllData();
+        });
+    </script>
+</body>
+</html>
